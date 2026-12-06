@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="My Calendar">
   <title>My Calendar｜個人行事曆</title>
-  <!-- APP_VERSION: 4.5.0 | Automatic semester-end timetable archive and clearing -->
+  <!-- APP_VERSION: 4.6.0 | Appointment list rendering fix and all-events view -->
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <style>
@@ -158,24 +158,24 @@ const fmt=(s,opt={month:'numeric',day:'numeric'})=>parseDate(s).toLocaleDateStri
 const weekday=s=>['日','一','二','三','四','五','六'][parseDate(s).getDay()];
 const mondayOf=s=>{let d=parseDate(s),n=(d.getDay()+6)%7;d.setDate(d.getDate()-n);return localDate(d)};
 const uid=()=>Math.random().toString(36).slice(2,10);
-let data=loadData(), selectedTaskDate=todayISO(), selectedApptDate=todayISO(), weekStart=mondayOf(todayISO()), selectedLessonDate=weekStart;
+let data=loadData(), selectedTaskDate=todayISO(), selectedApptDate=todayISO(), apptShowAll=true, weekStart=mondayOf(todayISO()), selectedLessonDate=weekStart;
 // Firebase Web App 設定：使用者提供的專案設定
 const firebaseConfig = {
   apiKey: "AIzaSyDKVLVYRGvsiuFmQIXuFCU9O2TBVVRb3gk",
   authDomain: "popcorn-ee2cc.firebaseapp.com",
   projectId: "popcorn-ee2cc",
   storageBucket: "popcorn-ee2cc.firebasestorage.app",
-  messagingSenderId: "1095484888994",
-  appId: "1:1095484888994:web:3d39b271a04d0935b0c4fb",
+  messagingSenderId: "109548488899",
+  appId: "1:109548488899:web:3d39b271a04d0935b0c4fb",
   measurementId: "G-N8CGBLE373"
 };
 let firebaseReady=false, auth=null, db=null, currentUser=null, saveTimer=null, cloudUnsubscribe=null;
 try { firebase.initializeApp(firebaseConfig); auth=firebase.auth(); db=firebase.firestore(); firebaseReady=true; auth.onAuthStateChanged(handleAuthState); }
 catch(err){ console.error('Firebase 初始化失敗',err); }
 function blankData(){return {tasks:[],appointments:[],lessons:[],logs:{},semester:{start:'',end:''},archivedSemesters:[],profile:{nickname:'',avatar:'',theme:'warm'}}}
-function normalizeData(value){const base=blankData(),v=value||{};return {...base,...v,semester:{...base.semester,...(v.semester||{})},archivedSemesters:Array.isArray(v.archivedSemesters)?v.archivedSemesters:[],tasks:(v.tasks||[]).map(t=>({...t,deadline:t.deadline||t.date||'',type:t.type||'作業',subject:t.subject||''})),profile:{...base.profile,...(v.profile||{})}}}
+function normalizeData(value){const base=blankData(),v=value||{};return {...base,...v,semester:{...base.semester,...(v.semester||{})},archivedSemesters:Array.isArray(v.archivedSemesters)?v.archivedSemesters:[],tasks:(v.tasks||[]).map(t=>({...t,deadline:t.deadline||t.date||'',type:t.type||'作業',subject:t.subject||''})),appointments:Array.isArray(v.appointments)?v.appointments:[],profile:{...base.profile,...(v.profile||{})}}}
 function loadData(key='myCalendarData'){try{return normalizeData(JSON.parse(localStorage.getItem(key))||blankData())}catch(e){return blankData()}}
-function save(){localStorage.setItem(currentUser?'myCalendarData_'+currentUser.uid:'myCalendarData',JSON.stringify(data));if(firebaseReady&&currentUser){clearTimeout(saveTimer);saveTimer=setTimeout(()=>db.collection('users').doc(currentUser.uid).collection('planner').doc('main').set({data:data,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}).catch(err=>{console.error('Firebase 同步失敗',err);alert('雲端同步失敗：'+err.message)}),350)}render()}
+function save(){alert('目前是資料救援唯讀模式：已暫停編輯與雲端寫入，請先完成資料備份與診斷。');}
 // 學期結束後自動封存舊課表，再清空目前學期的固定課程與週紀錄；不刪除歷史資料。
 function archiveEndedSemester(){
  const sem=data.semester||{},today=todayISO();
@@ -201,7 +201,7 @@ function openModal(html){$('modalContent').innerHTML=html;$('modalBackdrop').cla
 function closeModal(){$('modalBackdrop').classList.remove('show')}
 function esc(s=''){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function empty(msg){return `<div class="card empty">${msg}</div>`}
-function render(){data=normalizeData(data);if(archiveEndedSemester())persistAfterAutoArchive();applyPreferences();updateAccountButton();const t=todayISO(),tasks=data.tasks.filter(x=>(x.deadline||x.date)===t),done=tasks.filter(x=>x.done).length,appts=data.appointments.filter(x=>x.date===t);
+function render(){data=normalizeData(data);applyPreferences();updateAccountButton();const t=todayISO(),tasks=data.tasks.filter(x=>(x.deadline||x.date)===t),done=tasks.filter(x=>x.done).length,appts=data.appointments.filter(x=>x.date===t);
 $('headerDate').textContent=fmt(t,{month:'numeric',day:'numeric'})+' '+weekday(t);
 $('homeMonth').textContent=parseDate(t).toLocaleDateString('zh-TW',{year:'numeric',month:'long'});
 $('homeDate').textContent=parseDate(t).toLocaleDateString('zh-TW',{day:'numeric'});
@@ -221,11 +221,29 @@ function renderTaskPage(){const today=todayISO(),active=data.tasks.filter(x=>!x.
 function selectTaskDate(s){selectedTaskDate=s;renderTaskPage()}
 function openTask(id){let x=data.tasks.find(t=>t.id===id)||{deadline:selectedTaskDate,date:selectedTaskDate,title:'',type:'作業',subject:'',time:'',note:'',done:false};const due=x.deadline||x.date||todayISO();openModal(`<h3>${id?'編輯項目':'新增作業／報告／考試'}</h3><form onsubmit="saveTask(event,'${id||''}')"><div class="field"><label>項目名稱</label><input name="title" required value="${esc(x.title)}" placeholder="例如：英文閱讀心得、數學段考"></div><div class="form-grid"><div class="field"><label>項目類型</label><select name="type"><option ${x.type==='作業'?'selected':''}>作業</option><option ${x.type==='報告'?'selected':''}>報告</option><option ${x.type==='考試'?'selected':''}>考試</option><option ${x.type==='其他'?'selected':''}>其他</option></select></div><div class="field"><label>科目</label><input name="subject" value="${esc(x.subject||'')}" placeholder="例如：英文"></div></div><div class="form-grid"><div class="field"><label>截止日期</label><input type="date" name="deadline" required value="${due}"></div><div class="field"><label>截止時間（選填）</label><input type="time" name="time" value="${esc(x.time||'')}"></div></div><div class="field"><label>備註</label><textarea name="note" placeholder="作業要求、考試範圍、報告分工等">${esc(x.note||'')}</textarea></div><div class="modal-actions"><button type="button" class="btn ghost" onclick="closeModal()">取消</button><button class="btn dark">儲存</button></div>${id?`<button type="button" class="btn ghost" style="width:100%;margin-top:9px" onclick="deleteItem('tasks','${id}')">刪除此項目</button>`:''}</form>`)}
 function saveTask(e,id){e.preventDefault();let f=new FormData(e.target),obj={id:id||uid(),title:f.get('title'),type:f.get('type'),subject:f.get('subject'),deadline:f.get('deadline'),date:f.get('deadline'),time:f.get('time'),note:f.get('note'),done:id?(data.tasks.find(x=>x.id===id)?.done||false):false};if(id)data.tasks=data.tasks.map(x=>x.id===id?obj:x);else data.tasks.push(obj);selectedTaskDate=obj.deadline;closeModal();save()}
-function renderAppointmentPage(){renderStrip('apptDateStrip',selectedApptDate,'selectApptDate');$('apptDateLabel').textContent=fmt(selectedApptDate,{year:'numeric',month:'long',day:'numeric'})+' · 星期'+weekday(selectedApptDate);let arr=data.appointments.filter(x=>x.date===selectedApptDate).sort((a,b)=>(a.time||'').localeCompare(b.time||''));$('appointmentList').innerHTML=arr.length?arr.map(appointmentCard).join(''):empty('這一天還沒有約會或活動。')}
-function selectApptDate(s){selectedApptDate=s;renderAppointmentPage()}
-function appointmentCard(x){return `<div class="card"><div class="item"><div class="appointment-time">${esc(x.time||'時間未定')}</div><div class="item-main"><div class="item-title">${esc(x.title)}</div><div class="item-meta">${esc(x.person||'')}${x.place?' · '+esc(x.place):''}${x.note?' · '+esc(x.note):''}</div></div><button class="btn ghost small" onclick="openAppointment('${x.id}')">編輯</button></div></div>`}
+function renderStrip(id,selected,callback){
+ const base=parseDate(selected);
+ let html='';
+ for(let offset=-3;offset<=3;offset++){
+  const date=localDate(new Date(base.getFullYear(),base.getMonth(),base.getDate()+offset,12));
+  html+=`<button class="date-chip ${date===selected?'selected':''}" onclick="${callback}('${date}')">${weekday(date)}<b>${parseDate(date).getDate()}</b></button>`;
+ }
+ $(id).innerHTML=html;
+}
+function setAppointmentView(showAll){apptShowAll=showAll;renderAppointmentPage()}
+function renderAppointmentPage(){
+ renderStrip('apptDateStrip',selectedApptDate,'selectApptDate');
+ $('apptDateLabel').innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>${apptShowAll?'全部行程 · 共 '+data.appointments.length+' 筆':fmt(selectedApptDate,{year:'numeric',month:'long',day:'numeric'})+' · 星期'+weekday(selectedApptDate)}</span><span style="display:flex;gap:6px"><button class="btn small ${apptShowAll?'dark':'ghost'}" onclick="setAppointmentView(true)">全部行程</button><button class="btn small ${!apptShowAll?'dark':'ghost'}" onclick="setAppointmentView(false)">選擇日期</button></span></div>`;
+ let arr=(apptShowAll?[...data.appointments]:data.appointments.filter(x=>x.date===selectedApptDate)).sort((a,b)=>(a.date||'').localeCompare(b.date||'')||(a.time||'').localeCompare(b.time||''));
+ if(!arr.length){$('appointmentList').innerHTML=empty(apptShowAll?'目前還沒有任何約會或行程。點擊「新增行程」即可建立。':'這一天還沒有約會或活動。');return;}
+ if(!apptShowAll){$('appointmentList').innerHTML=arr.map(appointmentCard).join('');return;}
+ const groups={};for(const item of arr){const key=item.date||'未設定日期';(groups[key]||(groups[key]=[])).push(item)}
+ $('appointmentList').innerHTML=Object.keys(groups).map(date=>`<div class="section-head" style="margin-top:16px"><h2>${date==='未設定日期'?date:fmt(date,{year:'numeric',month:'long',day:'numeric'})+' · 星期'+weekday(date)}</h2><span class="subtle">${groups[date].length} 筆</span></div>${groups[date].map(appointmentCard).join('')}`).join('');
+}
+function selectApptDate(s){selectedApptDate=s;apptShowAll=false;renderAppointmentPage()}
+function appointmentCard(x){return `<div class="card"><div class="item"><div class="appointment-time">${esc(x.time||'時間未定')}</div><div class="item-main"><div class="item-title">${esc(x.title||'未命名行程')}</div><div class="item-meta">${esc(x.person||'')}${x.place?' · '+esc(x.place):''}${x.note?' · '+esc(x.note):''}</div></div><button class="btn ghost small" onclick="openAppointment('${x.id}')">編輯</button></div></div>`}
 function openAppointment(id){let x=data.appointments.find(a=>a.id===id)||{date:selectedApptDate,title:'',time:'',person:'',place:'',note:''};openModal(`<h3>${id?'編輯行程':'新增約會／行程'}</h3><form onsubmit="saveAppointment(event,'${id||''}')"><div class="field"><label>行程名稱</label><input name="title" required value="${esc(x.title)}" placeholder="例如：和朋友吃飯"></div><div class="form-grid"><div class="field"><label>日期</label><input type="date" name="date" required value="${x.date}"></div><div class="field"><label>時間</label><input type="time" name="time" value="${x.time}"></div></div><div class="form-grid"><div class="field"><label>對象</label><input name="person" value="${esc(x.person)}" placeholder="和誰一起"></div><div class="field"><label>地點</label><input name="place" value="${esc(x.place)}" placeholder="地點"></div></div><div class="field"><label>備註</label><textarea name="note">${esc(x.note)}</textarea></div><div class="modal-actions"><button type="button" class="btn ghost" onclick="closeModal()">取消</button><button class="btn dark">儲存</button></div>${id?`<button type="button" class="btn ghost" style="width:100%;margin-top:9px" onclick="deleteItem('appointments','${id}')">刪除此行程</button>`:''}</form>`)}
-function saveAppointment(e,id){e.preventDefault();let f=new FormData(e.target),obj={id:id||uid(),title:f.get('title'),date:f.get('date'),time:f.get('time'),person:f.get('person'),place:f.get('place'),note:f.get('note')};if(id)data.appointments=data.appointments.map(x=>x.id===id?obj:x);else data.appointments.push(obj);selectedApptDate=obj.date;closeModal();save()}
+function saveAppointment(e,id){e.preventDefault();let f=new FormData(e.target),obj={id:id||uid(),title:f.get('title'),date:f.get('date'),time:f.get('time'),person:f.get('person'),place:f.get('place'),note:f.get('note')};if(id)data.appointments=data.appointments.map(x=>x.id===id?obj:x);else data.appointments.push(obj);selectedApptDate=obj.date;apptShowAll=false;closeModal();save()}
 function deleteItem(type,id){if(!confirm('確定要刪除這筆資料嗎？'))return;data[type]=data[type].filter(x=>x.id!==id);closeModal();save()}
 function shiftWeek(n){weekStart=addDays(weekStart,n*7);selectedLessonDate=weekStart;renderTimetable()}
 function goThisWeek(){weekStart=mondayOf(todayISO());selectedLessonDate=todayISO();renderTimetable()}
@@ -271,28 +289,34 @@ function handleAuthState(user){
  if(user){loadUserData(user).catch(err=>{console.error(err);alert('讀取雲端資料失敗：'+err.message)})}
  else {data=loadData();render()}
 }
+let rescueCloudStatus='尚未檢查', rescueCloudData=null, rescueCloudError='';
 async function loadUserData(user){
  const ref=db.collection('users').doc(user.uid).collection('planner').doc('main');
- const snap=await ref.get();
- if(snap.exists && snap.data().data){
-   data=normalizeData(snap.data().data);
- } else {
-   // 第一次登入此帳號時，優先沿用該帳號本機快取；若沒有，將目前瀏覽器的舊版本機資料帶入雲端。
-   data=loadData('myCalendarData_'+user.uid);
-   const hasUserCache=!!localStorage.getItem('myCalendarData_'+user.uid);
-   if(!hasUserCache) data=loadData('myCalendarData');
-   await ref.set({data:data,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
- }
- localStorage.setItem('myCalendarData_'+user.uid,JSON.stringify(data));
- render();
- cloudUnsubscribe=ref.onSnapshot(remote=>{
-   if(!remote.exists || !remote.data().data) return;
-   const incoming=normalizeData(remote.data().data);
-   if(JSON.stringify(incoming)!==JSON.stringify(data)){
-     data=incoming;localStorage.setItem('myCalendarData_'+user.uid,JSON.stringify(data));render();
+ rescueCloudStatus='正在唯讀檢查雲端…'; rescueCloudData=null; rescueCloudError='';
+ try{
+   const snap=await ref.get();
+   if(snap.exists && snap.data() && snap.data().data){
+     const incoming=normalizeData(snap.data().data);
+     rescueCloudData=incoming;
+     const hasContent=(incoming.tasks||[]).length||(incoming.appointments||[]).length||(incoming.lessons||[]).length||Object.keys(incoming.logs||{}).length||(incoming.archivedSemesters||[]).length||(incoming.profile||{}).nickname||(incoming.profile||{}).avatar;
+     if(hasContent){data=incoming;rescueCloudStatus='找到雲端資料';}
+     else {rescueCloudStatus='雲端文件存在，但資料內容為空；已保留本機資料';data=loadData('myCalendarData_'+user.uid);}
+   } else {
+     rescueCloudStatus='找不到此 UID 的雲端文件；未建立、未寫入空白文件';
+     const uidCache=localStorage.getItem('myCalendarData_'+user.uid);
+     const legacyCache=localStorage.getItem('myCalendarData');
+     data=uidCache?loadData('myCalendarData_'+user.uid):(legacyCache?loadData('myCalendarData'):loadData());
    }
- },err=>console.error('Firebase 即時同步監聽失敗',err));
+ }catch(err){rescueCloudStatus='雲端唯讀檢查失敗';rescueCloudError=err.message||String(err);data=loadData('myCalendarData_'+user.uid);}
+ render(); updateRescuePanel();
+ cloudUnsubscribe=ref.onSnapshot(remote=>{
+   if(!remote.exists||!remote.data()||!remote.data().data)return;
+   const incoming=normalizeData(remote.data().data);
+   const hasContent=(incoming.tasks||[]).length||(incoming.appointments||[]).length||(incoming.lessons||[]).length||Object.keys(incoming.logs||{}).length||(incoming.archivedSemesters||[]).length||(incoming.profile||{}).nickname||(incoming.profile||{}).avatar;
+   if(hasContent){rescueCloudData=incoming;rescueCloudStatus='即時監聽：找到雲端資料（唯讀）';updateRescuePanel();}
+ },err=>{rescueCloudError=err.message||String(err);rescueCloudStatus='雲端監聽失敗';updateRescuePanel();});
 }
+
 async function signInUser(e){e.preventDefault();let f=new FormData(e.target);$('authMessage').textContent='登入中…';try{await auth.signInWithEmailAndPassword(f.get('email'),f.get('password'));$('authMessage').textContent='登入成功，正在同步…';setTimeout(closeModal,500)}catch(err){$('authMessage').textContent=authErrorText(err)}}
 async function signUpUser(){let form=$('modalContent').querySelector('form'),f=new FormData(form);if(!f.get('email')||!f.get('password')){$('authMessage').textContent='請先填寫電子郵件與密碼。';return}if(String(f.get('password')).length<6){$('authMessage').textContent='密碼至少需要 6 個字元。';return}try{await auth.createUserWithEmailAndPassword(f.get('email'),f.get('password'));$('authMessage').textContent='帳號建立成功！正在建立你的雲端行事曆…';setTimeout(closeModal,700)}catch(err){$('authMessage').textContent=authErrorText(err)}}
 function authErrorText(err){const map={'auth/email-already-in-use':'這個電子郵件已經註冊。','auth/invalid-email':'電子郵件格式不正確。','auth/weak-password':'密碼強度不足，請設定至少 6 個字元。','auth/user-not-found':'找不到這個帳號。','auth/wrong-password':'密碼不正確。','auth/invalid-credential':'電子郵件或密碼不正確。','auth/too-many-requests':'嘗試次數過多，請稍後再試。'};return map[err.code]||err.message||'發生錯誤，請稍後再試。'}
@@ -303,6 +327,25 @@ let pendingICS=[];
 async function importICS(e){let file=e.target.files[0];if(!file)return;try{let raw=await file.text();raw=raw.replace(/\r?\n[ \t]/g,'');let blocks=raw.split('BEGIN:VEVENT').slice(1);pendingICS=[];for(let block of blocks){let lines=block.split(/\r?\n/),props={};for(let line of lines){let idx=line.indexOf(':');if(idx<0)continue;let key=line.slice(0,idx).split(';')[0].toUpperCase(),val=line.slice(idx+1);if(['SUMMARY','DTSTART','DTEND','LOCATION','DESCRIPTION','RRULE','UID'].includes(key))props[key]=val}let start=parseICSDate(props.DTSTART);if(!start)continue;let weekly=(props.RRULE||'').includes('FREQ=WEEKLY'),id='ics_'+(props.UID||uid());if(weekly&&data.lessons.some(x=>x.id===id))continue;if(!weekly&&data.appointments.some(x=>x.id===id))continue;pendingICS.push({id,weekly,title:icsUnescape(props.SUMMARY||'未命名行程'),date:start.date,time:start.time,day:parseDate(start.date).getDay(),place:icsUnescape(props.LOCATION||''),note:icsUnescape(props.DESCRIPTION||'')})}e.target.value='';if(!pendingICS.length){alert('沒有找到可匯入的新行程。');return}openICSPreview()}catch(err){console.error(err);alert('讀取失敗，請確認檔案是有效的 .ics 行事曆檔。')}}
 function openICSPreview(){openModal(`<h3>確認匯入行事曆</h3><p class="subtle">找到 ${pendingICS.length} 筆新事件。取消勾選即可略過不需要的項目。</p><div style="max-height:48vh;overflow:auto">${pendingICS.map((x,i)=>`<label style="display:flex;gap:9px;align-items:flex-start;padding:10px 2px;border-bottom:1px solid var(--line);font-size:12px"><input type="checkbox" class="ics-choice" value="${i}" checked style="accent-color:#809a83;margin-top:2px"><span><b>${esc(x.title)}</b><br><span class="subtle">${x.weekly?'每週課程':'單次行程'} · ${fmt(x.date,{year:'numeric',month:'numeric',day:'numeric'})} ${esc(x.time||'全天')} ${x.place?'· '+esc(x.place):''}</span></span></label>`).join('')}</div><div class="modal-actions"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn dark" onclick="confirmICSImport()">匯入選取項目</button></div>`)}
 function confirmICSImport(){let chosen=[...document.querySelectorAll('.ics-choice:checked')].map(el=>pendingICS[Number(el.value)]);let a=0,b=0;for(let x of chosen){if(x.weekly){data.lessons.push({id:x.id,name:x.title,day:x.day,time:x.time||'09:00',place:x.place,content:x.note});a++}else{data.appointments.push({id:x.id,title:x.title,date:x.date,time:x.time,person:'',place:x.place,note:x.note});b++}}pendingICS=[];closeModal();save();alert(`匯入完成！\n每週課程：${a} 筆\n單次行程：${b} 筆`)}
+
+function rescueCount(d){d=normalizeData(d||{});return {tasks:d.tasks.length,appointments:d.appointments.length,lessons:d.lessons.length,logs:Object.keys(d.logs||{}).length,archives:(d.archivedSemesters||[]).length,profile:!!(d.profile&&(d.profile.nickname||d.profile.avatar))};}
+function updateRescuePanel(){
+ const el=document.getElementById('rescuePanel');if(!el)return;
+ const u=auth&&auth.currentUser,providers=u?(u.providerData||[]).map(p=>p.providerId+(p.email?'（有 email）':'')).join('、'):'無';
+ const localKeys=Object.keys(localStorage).filter(k=>k==='myCalendarData'||k.startsWith('myCalendarData_'));
+ const localSummary=localKeys.map(k=>{let d;try{d=JSON.parse(localStorage.getItem(k)||'{}')}catch(e){d={}};return `${k}: ${JSON.stringify(rescueCount(d))}`}).join('<br>')||'找不到行事曆本機快取';
+ const cloud=rescueCloudData?JSON.stringify(rescueCount(rescueCloudData)):'尚無可用雲端資料';
+ el.innerHTML=`<b>資料救援診斷（唯讀）</b><div style="margin-top:7px">登入狀態：${u?'已登入':'未登入'}<br>登入 email：${u?.email?escapeRescue(u.email):'無'}<br>isAnonymous：${u?String(u.isAnonymous):'—'}<br>providerData：${escapeRescue(providers||'無')}<br>UID：${u?escapeRescue(u.uid):'—'}<br>雲端狀態：${escapeRescue(rescueCloudStatus)}${rescueCloudError?'<br>錯誤：'+escapeRescue(rescueCloudError):''}<br>雲端筆數：${cloud}<br>本機快取：<br>${localSummary}</div><button id="rescueExport" type="button" style="margin-top:10px;padding:9px 12px;border:0;border-radius:9px;background:#30443b;color:white;font-weight:600">匯出本機＋已讀取雲端備份</button><div style="font-size:11px;margin-top:6px">本頁已暫停資料編輯、學期自動封存及 Firestore 寫入。請勿公開分享備份檔。</div>`;
+ const b=document.getElementById('rescueExport');if(b)b.onclick=exportRescueBackup;
+}
+function escapeRescue(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function exportRescueBackup(){
+ const local={};for(const k of Object.keys(localStorage)){if(k==='myCalendarData'||k.startsWith('myCalendarData_')){try{local[k]=JSON.parse(localStorage.getItem(k)||'null')}catch(e){local[k]=localStorage.getItem(k)}}}
+ const payload={exportedAt:new Date().toISOString(),mode:'read-only-rescue',auth:auth&&auth.currentUser?{email:auth.currentUser.email||null,isAnonymous:!!auth.currentUser.isAnonymous,uid:auth.currentUser.uid,providerData:(auth.currentUser.providerData||[]).map(p=>({providerId:p.providerId,email:p.email||null}))}:null,cloudStatus:rescueCloudStatus,cloudData:rescueCloudData,localStorage:local};
+ const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='my-calendar-rescue-backup.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function installRescuePanel(){if(document.getElementById('rescuePanel'))return;const el=document.createElement('section');el.id='rescuePanel';el.style.cssText='position:relative;z-index:9999;margin:14px auto 90px;max-width:900px;padding:14px;border:2px solid #b58a43;border-radius:14px;background:#fffaf0;color:#26332b;font:13px/1.65 system-ui;overflow-wrap:anywhere';document.body.appendChild(el);updateRescuePanel();}
+window.addEventListener('load',installRescuePanel);setTimeout(installRescuePanel,500);
 
 render();
 if('serviceWorker' in navigator && location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>reg.update()).catch(console.warn));
