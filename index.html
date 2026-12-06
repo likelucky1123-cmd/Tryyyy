@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="My Calendar">
   <title>My Calendar｜個人行事曆</title>
-  <!-- APP_VERSION: 4.6.0 | Appointment list rendering fix and all-events view -->
+  <!-- APP_VERSION: 4.5.0 | Automatic semester-end timetable archive and clearing -->
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <style>
@@ -158,7 +158,7 @@ const fmt=(s,opt={month:'numeric',day:'numeric'})=>parseDate(s).toLocaleDateStri
 const weekday=s=>['日','一','二','三','四','五','六'][parseDate(s).getDay()];
 const mondayOf=s=>{let d=parseDate(s),n=(d.getDay()+6)%7;d.setDate(d.getDate()-n);return localDate(d)};
 const uid=()=>Math.random().toString(36).slice(2,10);
-let data=loadData(), selectedTaskDate=todayISO(), selectedApptDate=todayISO(), apptShowAll=true, weekStart=mondayOf(todayISO()), selectedLessonDate=weekStart;
+let data=loadData(), selectedTaskDate=todayISO(), selectedApptDate=todayISO(), weekStart=mondayOf(todayISO()), selectedLessonDate=weekStart;
 // Firebase Web App 設定：使用者提供的專案設定
 const firebaseConfig = {
   apiKey: "AIzaSyDKVLVYRGvsiuFmQIXuFCU9O2TBVVRb3gk",
@@ -173,7 +173,7 @@ let firebaseReady=false, auth=null, db=null, currentUser=null, saveTimer=null, c
 try { firebase.initializeApp(firebaseConfig); auth=firebase.auth(); db=firebase.firestore(); firebaseReady=true; auth.onAuthStateChanged(handleAuthState); }
 catch(err){ console.error('Firebase 初始化失敗',err); }
 function blankData(){return {tasks:[],appointments:[],lessons:[],logs:{},semester:{start:'',end:''},archivedSemesters:[],profile:{nickname:'',avatar:'',theme:'warm'}}}
-function normalizeData(value){const base=blankData(),v=value||{};return {...base,...v,semester:{...base.semester,...(v.semester||{})},archivedSemesters:Array.isArray(v.archivedSemesters)?v.archivedSemesters:[],tasks:(v.tasks||[]).map(t=>({...t,deadline:t.deadline||t.date||'',type:t.type||'作業',subject:t.subject||''})),appointments:Array.isArray(v.appointments)?v.appointments:[],profile:{...base.profile,...(v.profile||{})}}}
+function normalizeData(value){const base=blankData(),v=value||{};return {...base,...v,semester:{...base.semester,...(v.semester||{})},archivedSemesters:Array.isArray(v.archivedSemesters)?v.archivedSemesters:[],tasks:(v.tasks||[]).map(t=>({...t,deadline:t.deadline||t.date||'',type:t.type||'作業',subject:t.subject||''})),profile:{...base.profile,...(v.profile||{})}}}
 function loadData(key='myCalendarData'){try{return normalizeData(JSON.parse(localStorage.getItem(key))||blankData())}catch(e){return blankData()}}
 function save(){localStorage.setItem(currentUser?'myCalendarData_'+currentUser.uid:'myCalendarData',JSON.stringify(data));if(firebaseReady&&currentUser){clearTimeout(saveTimer);saveTimer=setTimeout(()=>db.collection('users').doc(currentUser.uid).collection('planner').doc('main').set({data:data,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}).catch(err=>{console.error('Firebase 同步失敗',err);alert('雲端同步失敗：'+err.message)}),350)}render()}
 // 學期結束後自動封存舊課表，再清空目前學期的固定課程與週紀錄；不刪除歷史資料。
@@ -221,29 +221,11 @@ function renderTaskPage(){const today=todayISO(),active=data.tasks.filter(x=>!x.
 function selectTaskDate(s){selectedTaskDate=s;renderTaskPage()}
 function openTask(id){let x=data.tasks.find(t=>t.id===id)||{deadline:selectedTaskDate,date:selectedTaskDate,title:'',type:'作業',subject:'',time:'',note:'',done:false};const due=x.deadline||x.date||todayISO();openModal(`<h3>${id?'編輯項目':'新增作業／報告／考試'}</h3><form onsubmit="saveTask(event,'${id||''}')"><div class="field"><label>項目名稱</label><input name="title" required value="${esc(x.title)}" placeholder="例如：英文閱讀心得、數學段考"></div><div class="form-grid"><div class="field"><label>項目類型</label><select name="type"><option ${x.type==='作業'?'selected':''}>作業</option><option ${x.type==='報告'?'selected':''}>報告</option><option ${x.type==='考試'?'selected':''}>考試</option><option ${x.type==='其他'?'selected':''}>其他</option></select></div><div class="field"><label>科目</label><input name="subject" value="${esc(x.subject||'')}" placeholder="例如：英文"></div></div><div class="form-grid"><div class="field"><label>截止日期</label><input type="date" name="deadline" required value="${due}"></div><div class="field"><label>截止時間（選填）</label><input type="time" name="time" value="${esc(x.time||'')}"></div></div><div class="field"><label>備註</label><textarea name="note" placeholder="作業要求、考試範圍、報告分工等">${esc(x.note||'')}</textarea></div><div class="modal-actions"><button type="button" class="btn ghost" onclick="closeModal()">取消</button><button class="btn dark">儲存</button></div>${id?`<button type="button" class="btn ghost" style="width:100%;margin-top:9px" onclick="deleteItem('tasks','${id}')">刪除此項目</button>`:''}</form>`)}
 function saveTask(e,id){e.preventDefault();let f=new FormData(e.target),obj={id:id||uid(),title:f.get('title'),type:f.get('type'),subject:f.get('subject'),deadline:f.get('deadline'),date:f.get('deadline'),time:f.get('time'),note:f.get('note'),done:id?(data.tasks.find(x=>x.id===id)?.done||false):false};if(id)data.tasks=data.tasks.map(x=>x.id===id?obj:x);else data.tasks.push(obj);selectedTaskDate=obj.deadline;closeModal();save()}
-function renderStrip(id,selected,callback){
- const base=parseDate(selected);
- let html='';
- for(let offset=-3;offset<=3;offset++){
-  const date=localDate(new Date(base.getFullYear(),base.getMonth(),base.getDate()+offset,12));
-  html+=`<button class="date-chip ${date===selected?'selected':''}" onclick="${callback}('${date}')">${weekday(date)}<b>${parseDate(date).getDate()}</b></button>`;
- }
- $(id).innerHTML=html;
-}
-function setAppointmentView(showAll){apptShowAll=showAll;renderAppointmentPage()}
-function renderAppointmentPage(){
- renderStrip('apptDateStrip',selectedApptDate,'selectApptDate');
- $('apptDateLabel').innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>${apptShowAll?'全部行程 · 共 '+data.appointments.length+' 筆':fmt(selectedApptDate,{year:'numeric',month:'long',day:'numeric'})+' · 星期'+weekday(selectedApptDate)}</span><span style="display:flex;gap:6px"><button class="btn small ${apptShowAll?'dark':'ghost'}" onclick="setAppointmentView(true)">全部行程</button><button class="btn small ${!apptShowAll?'dark':'ghost'}" onclick="setAppointmentView(false)">選擇日期</button></span></div>`;
- let arr=(apptShowAll?[...data.appointments]:data.appointments.filter(x=>x.date===selectedApptDate)).sort((a,b)=>(a.date||'').localeCompare(b.date||'')||(a.time||'').localeCompare(b.time||''));
- if(!arr.length){$('appointmentList').innerHTML=empty(apptShowAll?'目前還沒有任何約會或行程。點擊「新增行程」即可建立。':'這一天還沒有約會或活動。');return;}
- if(!apptShowAll){$('appointmentList').innerHTML=arr.map(appointmentCard).join('');return;}
- const groups={};for(const item of arr){const key=item.date||'未設定日期';(groups[key]||(groups[key]=[])).push(item)}
- $('appointmentList').innerHTML=Object.keys(groups).map(date=>`<div class="section-head" style="margin-top:16px"><h2>${date==='未設定日期'?date:fmt(date,{year:'numeric',month:'long',day:'numeric'})+' · 星期'+weekday(date)}</h2><span class="subtle">${groups[date].length} 筆</span></div>${groups[date].map(appointmentCard).join('')}`).join('');
-}
-function selectApptDate(s){selectedApptDate=s;apptShowAll=false;renderAppointmentPage()}
-function appointmentCard(x){return `<div class="card"><div class="item"><div class="appointment-time">${esc(x.time||'時間未定')}</div><div class="item-main"><div class="item-title">${esc(x.title||'未命名行程')}</div><div class="item-meta">${esc(x.person||'')}${x.place?' · '+esc(x.place):''}${x.note?' · '+esc(x.note):''}</div></div><button class="btn ghost small" onclick="openAppointment('${x.id}')">編輯</button></div></div>`}
+function renderAppointmentPage(){renderStrip('apptDateStrip',selectedApptDate,'selectApptDate');$('apptDateLabel').textContent=fmt(selectedApptDate,{year:'numeric',month:'long',day:'numeric'})+' · 星期'+weekday(selectedApptDate);let arr=data.appointments.filter(x=>x.date===selectedApptDate).sort((a,b)=>(a.time||'').localeCompare(b.time||''));$('appointmentList').innerHTML=arr.length?arr.map(appointmentCard).join(''):empty('這一天還沒有約會或活動。')}
+function selectApptDate(s){selectedApptDate=s;renderAppointmentPage()}
+function appointmentCard(x){return `<div class="card"><div class="item"><div class="appointment-time">${esc(x.time||'時間未定')}</div><div class="item-main"><div class="item-title">${esc(x.title)}</div><div class="item-meta">${esc(x.person||'')}${x.place?' · '+esc(x.place):''}${x.note?' · '+esc(x.note):''}</div></div><button class="btn ghost small" onclick="openAppointment('${x.id}')">編輯</button></div></div>`}
 function openAppointment(id){let x=data.appointments.find(a=>a.id===id)||{date:selectedApptDate,title:'',time:'',person:'',place:'',note:''};openModal(`<h3>${id?'編輯行程':'新增約會／行程'}</h3><form onsubmit="saveAppointment(event,'${id||''}')"><div class="field"><label>行程名稱</label><input name="title" required value="${esc(x.title)}" placeholder="例如：和朋友吃飯"></div><div class="form-grid"><div class="field"><label>日期</label><input type="date" name="date" required value="${x.date}"></div><div class="field"><label>時間</label><input type="time" name="time" value="${x.time}"></div></div><div class="form-grid"><div class="field"><label>對象</label><input name="person" value="${esc(x.person)}" placeholder="和誰一起"></div><div class="field"><label>地點</label><input name="place" value="${esc(x.place)}" placeholder="地點"></div></div><div class="field"><label>備註</label><textarea name="note">${esc(x.note)}</textarea></div><div class="modal-actions"><button type="button" class="btn ghost" onclick="closeModal()">取消</button><button class="btn dark">儲存</button></div>${id?`<button type="button" class="btn ghost" style="width:100%;margin-top:9px" onclick="deleteItem('appointments','${id}')">刪除此行程</button>`:''}</form>`)}
-function saveAppointment(e,id){e.preventDefault();let f=new FormData(e.target),obj={id:id||uid(),title:f.get('title'),date:f.get('date'),time:f.get('time'),person:f.get('person'),place:f.get('place'),note:f.get('note')};if(id)data.appointments=data.appointments.map(x=>x.id===id?obj:x);else data.appointments.push(obj);selectedApptDate=obj.date;apptShowAll=false;closeModal();save()}
+function saveAppointment(e,id){e.preventDefault();let f=new FormData(e.target),obj={id:id||uid(),title:f.get('title'),date:f.get('date'),time:f.get('time'),person:f.get('person'),place:f.get('place'),note:f.get('note')};if(id)data.appointments=data.appointments.map(x=>x.id===id?obj:x);else data.appointments.push(obj);selectedApptDate=obj.date;closeModal();save()}
 function deleteItem(type,id){if(!confirm('確定要刪除這筆資料嗎？'))return;data[type]=data[type].filter(x=>x.id!==id);closeModal();save()}
 function shiftWeek(n){weekStart=addDays(weekStart,n*7);selectedLessonDate=weekStart;renderTimetable()}
 function goThisWeek(){weekStart=mondayOf(todayISO());selectedLessonDate=todayISO();renderTimetable()}
