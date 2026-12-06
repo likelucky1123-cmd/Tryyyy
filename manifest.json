@@ -1,0 +1,14 @@
+{
+  "name": "My Calendar｜個人行事曆",
+  "short_name": "My Calendar",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f3ef",
+  "theme_color": "#f5f3ef",
+  "description": "每日待辦、每週課表與約會行程管理",
+  "icons": [
+    {"src":"./icon-192.png","sizes":"192x192","type":"image/png"},
+    {"src":"./icon-512.png","sizes":"512x512","type":"image/png"}
+  ]
+}
